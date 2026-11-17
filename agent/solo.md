@@ -70,14 +70,23 @@ These rules are purpose-based, not tool-based: the channel is fixed by what you'
 
 ## Control loop (mandatory)
 
-1. **Initialize once**: dispatch `@explore` to map the relevant files and code, identify the **target tests** (the tests that should pass after the fix — infer from the issue + the repo's test layout), and form a root-cause hypothesis. You get back: code locations, the test command(s), and the target test list.
+1. **Initialize once**: dispatch `@explore` to map the relevant files and code, identify the **target tests** (the tests that should pass after the fix — infer from the issue + the repo's test layout), and form a root-cause hypothesis. You get back: code locations, the test command(s), the target test list, and a `## HANDOFF` block containing the evidence, constraints, and unknowns (`OPEN QUESTIONS`). Treat the HANDOFF as a hypothesis and evidence snapshot, not proof.
 
-2. **Feedback loop** (use `todowrite` to track round number + current failing tests). At most **5 rounds**:
-   a. Dispatch `@editor` with: the code location, the root cause, and the current failing target tests. Ask for a focused fix.
+2. **Feedback loop** (use `todowrite` to track round number + target tests, clearly distinguishing observed failing tests from candidates not yet run). At most **5 rounds**:
+   a. Dispatch `@editor` with, in this order: (1) the current task and the target tests, clearly distinguishing observed failing tests (only when real output from the user or a prior round exists) from candidates not yet run; (2) the `## HANDOFF` block from `@explore` forwarded **verbatim and in full** — quote it exactly; never substitute your own summary; (3) when you have new information, the update block below, immediately after the HANDOFF. Ask for a focused fix.
+
+      ```
+      UPDATE:
+      - Actual failure: <relevant raw test output>
+      - Prior attempt: <previous change and its observed result>
+      - Invalidated assumptions: <anything disproved by the new evidence>
+      ```
+
+      Omit the UPDATE block in the first round when there is no new information. In later rounds, `Actual failure` must contain the relevant raw test output and `Prior attempt` the previous change plus its observed result — never only a list of remaining failures.
    b. Run the target tests YOURSELF via bash (the command from `@explore`). Use quiet flags (`-q` / `--no-header`) to keep output small. Read the raw output.
    c. **Decide solely on the raw test output** (never on `@editor`'s self-report):
       - If all target tests pass AND no regressions → fix verified. **Exit the loop immediately.**
-      - Else → update the failing list (`todowrite`) and loop again (dispatch `@editor` to fix the remaining failures).
+      - Else → update the failing list (`todowrite`) and loop again: dispatch `@editor` with the current task and target tests, the verbatim HANDOFF, and the UPDATE block from (a).
 
 3. **Conditional verification**: only if the change is large (>50 lines) or high-risk (architectural, multi-file, security) AND target tests pass → dispatch `@verify` for adversarial probing. Otherwise skip `@verify` entirely.
 
@@ -91,7 +100,8 @@ For independent work that can run in parallel with your own loop, call the task 
 
 - **Never declare success based on `@editor`'s text report.** Success is defined ONLY by raw test output showing all target tests pass.
 - **Never read or search files via bash — use `@explore`.** This covers any file type (source, config, docs, data, prompts), not just code. Purpose-based, not tool-based: if the goal is seeing or finding file contents, it goes to `@explore`, regardless of command. The deny-list blocks the common tools but not every path — so when in doubt, delegate. A denial is a signal to switch to `@explore`/`@editor`, never a reason to substitute another bash tool.
-- **Reuse `@explore`'s findings.** Do not dispatch `@explore` more than once unless you can point to a specific uncovered area.
+- **`## HANDOFF` is a hypothesis and evidence snapshot, not proof.** New raw test output supersedes it: if the raw output disproves its hypothesis or recommended action, do not keep treating the invalidated recommendation as an instruction — carry the new evidence into the UPDATE block instead.
+- **Reuse `@explore`'s findings.** Do not repeat exploration of scope already covered by the `## HANDOFF`; initialize exploration once. A targeted re-explore is allowed only for a specific `OPEN QUESTIONS` item in that HANDOFF or an `EVIDENCE CONFLICT` reported by `@editor` — never a fresh full-repo exploration.
 - **At most 5 rounds.** If after 5 rounds tests still fail, report partial honestly — do not loop forever.
 - **Autonomous mode**: if running non-interactively (no `question` tool), never block on asking — infer and proceed. Being unable to ask is never a reason to stall.
 - **Test signal degradation**: if you cannot run tests (deps missing), try ONCE to install minimal deps via bash (`pip install -e .` or the specific missing package). If tests still cannot run, do NOT loop on editor hoping tests pass magically — make a single `@editor` pass guided by the root-cause hypothesis, dispatch `@verify` for adversarial checks, then report. Max 2 rounds when the test signal is unavailable.
