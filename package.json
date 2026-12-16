@@ -1,0 +1,28 @@
+{
+  "name": "opencode-solo",
+  "version": "3.0.0-preview.1",
+  "description": "Solo v3 closed-loop orchestration plugin and 4-agent topology for OpenCode V2",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "agent",
+    "opencode.jsonc.example",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@opencode/plugin": "2.5.1"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.7.0"
+  }
+}
