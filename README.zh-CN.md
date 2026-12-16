@@ -7,180 +7,143 @@
     </picture>
   </a>
 </p>
-<p align="center">为 <a href="https://opencode.ai">opencode</a> 设计的闭环编排器 + 专用子代理系统。</p>
+<p align="center">面向 <a href="https://opencode.ai">opencode</a> 的闭环多代理运行时。</p>
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.0-8b5cf6?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/version-3.0.0--preview-8b5cf6?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" />
-  <img alt="Platform" src="https://img.shields.io/badge/platform-opencode-38bdf8?style=flat-square" />
+  <img alt="OpenCode" src="https://img.shields.io/badge/opencode-v2.5%2B-38bdf8?style=flat-square" />
 </p>
-
 <p align="center">
   <a href="./README.md">English</a> |
   <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
-> **版本线**：`main` 为原版（v1 兼容）分支；`v2` 分支承载面向 opencode v2 的 Solo v2.0。两条版本线均持续维护，并将继续接收更新与迭代。
+> [!NOTE]
+> **Solo 3.0（`3.0.0-preview`）** 是一次自底向上的架构重构，目前处于预览试用阶段。
+> 如需历史纯提示词版本（`v2.x` / `v1.x`），请前往 [**Releases**](https://github.com/Dqz00116/opencode-solo/releases) 下载。
 
----
+## 核心特性
 
-### 概述
+- **原始执行与 SHA-256 磁盘回执优先** — 闭环只认原始命令输出与字节级磁盘回执，绝不轻信代理自述。
+- **4 个正交代理** — `solo`、`recon`、`worker`、`auditor` 严格分离职责，并采用无理由盲审机制。
+- **5 层 Oracle 阶梯（`T1`–`T5`）** — 统一覆盖高测试覆盖仓库、重编译大型工程、运行时探针与多模态 UI 校验。
+- **机械化运行时护栏** — 支持 Git/SVN/非 VCS 的字节级原子回滚、预加载代码切片、只读/临时沙箱，以及提交与二进制资产互锁。
 
-Solo 是一个主代理，编排**闭环工作流**——它直接通过 bash 感知测试结果，将代码修改委派给专门的子代理。迭代执行：编辑 → 运行测试 → 判定，直到目标测试通过。
+## 架构设计
 
-```mermaid
-graph TB
-    Solo["Solo — 闭环编排器<br/>专家模型 + bash 测试感知"]
-    Solo -->|"1. 初始化（仅一次）"| Explore["explore<br/>快速模型 — 查找目标测试 + 根因"]
-    Solo -->|"2a. 修复"| Editor["editor<br/>快速模型 — 最小改动"]
-    Solo -->|"2b. 直接测试"| Tests["Solo 通过 bash 运行测试<br/>读取原始输出"]
-    Solo -->|"3. 条件触发"| Verify["verify<br/>专家模型 — 对抗性"]
-    Solo -.->|"按需"| Reviewer["reviewer<br/>专家模型"]
-    Solo -.->|"按需"| Observer["observer<br/>视觉模型"]
-    Solo -.->|"兜底"| General["general<br/>可配置"]
+```text
+solo (主编排器) ──▶ opencode-solo 插件（solo_* 工具与钩子）
+ ├── recon    (只读证据侦察)
+ ├── worker   (有界执行器，<=3 文件)
+ └── auditor  (零理由盲审)
 ```
 
-### 为什么选择 Solo？
+### 代理分工
 
-**闭环反馈。** Solo 直接通过 bash 运行目标测试并读取原始输出，以失败测试数作为误差信号。它持续迭代直到测试通过——然后立即终止。这消除了开环的"先规划后执行"模式，不再盲目发出改动后祈祷生效。
+| 代理 | 模式 | 职责 | 机械边界 |
+|---|---|---|---|
+| `solo` | primary | 闭环编排、Oracle 路由、快照回执、回滚与关闭决策 | 禁止直接编辑文件或裸 shell；仅调用 `solo_*` 工具与子代理 |
+| `recon` | subagent (28 步) | LSP 优先的代码、视觉与网页侦察；产出 `EvidencePacket` 切片 | 机械只读；阻断任何写入或变异型 shell 模式 |
+| `worker` | subagent (36 步) | 基于预加载切片做最小编辑、静态检查与最多 3 次局部微修复 | 单次派发 `<=3` 文件；遇 `EVIDENCE_CONFLICT` 立即停止 |
+| `auditor` | subagent (24 步) | 执行 `adversarial`、`semantic_contract`、`citation_audit` 并提交 `solo_verdict` | 剥离 worker 理由；写入仅限临时 `opencode` 目录 |
 
-**上下文隔离，节省 Token。** 大量文件读取和工具输出留在子代理会话中。Solo 的上下文只有摘要和决策（~5-10K token），而非传统单代理累积的 100K+。
+### 5 层 Oracle 阶梯
 
-> [!TIP]
-> 这种分层让你以极低成本获得专家级的规划和验证——专家模型只需处理 10K token，而不是 100K+。
+| 层级 | Oracle | 关闭条件 |
+|---|---|---|
+| `T1_DIFF_TEST` | 单元测试 / 集成测试 / 黄金差异 | 目标测试原始输出通过且无回归 |
+| `T2_STATIC_CONTRACT` | 编译 / 构建 / LSP / 类型 / Schema | 静态检查通过 **且** `auditor` 通过 `semantic_contract` 裁决 |
+| `T3_RUNTIME_PROBE` | 局部运行时 / MCP / Shell 探针 | 原始探针输出覆盖正常路径与失败路径 |
+| `T4_VISUAL_DIFF` | 多模态视觉对比 | 直接读取参考图与渲染产物，并由 `auditor` 裁决 |
+| `T5_HUMAN_DIAGNOSTIC` | 先探针后提问 | 先执行最小只读探针，再提出有证据支撑的具体问题 |
 
-**专家模型规划 + 快速模型执行。** Solo 的小上下文让你可以用专家模型做编排决策，同时用快速便宜的模型做机械执行：
+### 插件工具与钩子
 
-| 层级 | 代理 | 原因 |
-|------|------|------|
-| **专家** | Solo, verify, reviewer | 规划、对抗性分析、质量判断 |
-| **快速** | explore, editor | 文件搜索、代码编辑、测试执行 |
-| **专用** | observer | 视觉 / 多模态 |
+| 工具 | 用途 |
+|---|---|
+| `solo_peek` | 精确读取 `<=80` 行窗口（每轮最多 3 次），自动阻断 `.env` 密钥读取 |
+| `solo_check` | 关闭 stdin 并带超时执行校验，内存内支持 `filter_pattern`/`tail_lines` 过滤与熔断追踪 |
+| `solo_snapshot` | 与 VCS 无关的字节级 SHA-256 快照捕获、校验与原子回滚 |
+| `solo_evidence` | 从磁盘精确抽取 `[start..end]` 代码切片与 SHA-256 哈希，组装 `EvidencePacket` |
+| `solo_verdict` | 经 Schema 校验的盲审裁决（`PASS` \| `FAIL` \| `PARTIAL`） |
+| `solo_status` | 紧凑 DAG 进度看板，记录阶段、Oracle 层级、证据、快照与裁决状态 |
+
+运行时钩子自动强制执行核心不变量：
+
+- **`ContextSlice` 预加载** — 自动将 `recon` 产出的精确磁盘切片注入冷启动的 `worker` 提示词，并清洗无效子代理 `sessionID`。
+- **`ZERO_FILE_MUTATION` 回执与回滚** — 编辑前自动捕获 SHA-256 快照，执行后追加 `[RUNTIME_RECEIPT]` 标记幽灵编辑、`MASS_DELETION_WARNING` 与停滞熔断。
+- **`HIGH_RISK_INTERLOCK` 与沙箱** — 强制执行 `recon` 只读与 `auditor` 临时目录沙箱，拦截未分离 stdio 的后台进程，并对未经授权的 VCS 提交/推送及 `.uasset`/`.umap` 删除触发确认拦截。
+
+## 快速开始
+
+**前置条件：** [OpenCode](https://opencode.ai) `v2.5+` 与 [Bun](https://bun.sh) `1.3+`。
+
+1. **克隆仓库并安装依赖**
+   ```bash
+   git clone https://github.com/Dqz00116/opencode-solo.git && cd opencode-solo && bun install
+   ```
+2. **复制 4 个代理定义文件**
+   ```bash
+   mkdir -p ~/.config/opencode/agent && cp agent/*.md ~/.config/opencode/agent/
+   ```
+3. **在 `~/.config/opencode/opencode.jsonc` 中注册插件与代理**
+   ```jsonc
+   {
+     "$schema": "https://opencode.ai/config.json",
+     "model": "google-ai-plan/gemini-4-carbon#high",
+     "default_agent": "solo",
+     "plugins": [{ "package": "./path/to/opencode-solo", "options": {} }],
+     "agents": {
+       "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
+       "recon":   { "model": "google-ai-plan/gemini-4-neon#high" },
+       "worker":  { "model": "google-ai-plan/gemini-4-neon#high" },
+       "auditor": { "model": "google-ai-plan/gemini-4-carbon#high" }
+     }
+   }
+   ```
 
 <details>
-<summary>学术支撑</summary>
+<summary>可选：本地 GPU 溢出路由与 Worker 模型升级</summary>
 
-这一架构有活跃的学术研究支撑：
+将首个符合条件的 `recon`/`worker` 请求路由至健康的本地模型，并发请求立即溢出至云端回退（不排队），并在连续失败后自动升级 `worker` 模型：
 
-1. Cai, T., Wang, X., Ma, T., Chen, X., & Zhou, D. (2023). [Large Language Models as Tool Makers](https://arxiv.org/abs/2305.17126). *arXiv preprint arXiv:2305.17126*. Google DeepMind.
-2. Chen, L., Zaharia, M., & Zou, J. (2023). [FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance](https://arxiv.org/abs/2305.05176). *arXiv preprint arXiv:2305.05176*. Stanford University.
-3. Ong, I., Almahairi, A., Wu, V., Chiang, W.-L., Wu, T., Gonzalez, J. E., Kadous, M. W., & Stoica, I. (2024). [RouteLLM: Learning to Route LLMs with Preference Data](https://arxiv.org/abs/2406.18665). *arXiv preprint arXiv:2406.18665*. UC Berkeley.
-4. Hong, S., Zhuge, M., Chen, J., Zheng, X., Cheng, Y., Zhang, C., et al. (2024). [MetaGPT: Meta Programming for A Multi-Agent Collaborative Framework](https://arxiv.org/abs/2308.00352). In *ICLR 2024*.
-5. Qian, C., Liu, W., Liu, H., Chen, N., Dang, Y., et al. (2024). [ChatDev: Communicative Agents for Software Development](https://arxiv.org/abs/2307.07924). In *ACL 2024*.
+```jsonc
+"plugins": [
+  {
+    "package": "opencode-solo",
+    "options": {
+      "localSpillover": {
+        "enabled": true,
+        "healthUrl": "http://127.0.0.1:8006/health",
+        "healthTimeoutMs": 150,
+        "maxInflight": 1,
+        "maxContextMessages": 80,
+        "agents": ["recon", "worker"],
+        "localModel": { "providerID": "local", "modelID": "local-model", "variant": "high" },
+        "fallbackModel": { "providerID": "your-provider", "modelID": "fast-model", "variant": "high" },
+        "escalationModel": { "providerID": "your-provider", "modelID": "strong-model", "variant": "high" }
+      }
+    }
+  }
+]
+```
 
 </details>
 
-### 基准测试
+## 开发与测试
 
-在 **SWE-bench Verified** 上评测（50 个随机实例，DeepSeek v4-pro / v4-flash）：
-
-**总体对比：**
-
-| 指标 | Solo | 单体 Build |
-|------|------|-----------|
-| **解决率** | 35/50 (70%) | 34/50 (68%) |
-| **总输入 token** | 63.9M | 63.2M |
-| **总输出 token** | 653K | 432K |
-| **平均耗时** | 356 秒 | 296 秒 |
-| **停滞超时** | 5 | 3 |
-| **缓存命中率** | 95.4% | 97.1% |
-
-**各代理 token 分布（Solo）：**
-
-| 代理 | 输入 token | 输出 token | 会话数 | 模型 | 职责 |
-|------|-----------|-----------|--------|------|------|
-| **solo** | 29.2M | 243K | 50 | v4-pro | 编排 + 测试感知 |
-| **explore** | 31.7M | 326K | 54 | v4-flash | 代码库映射 + 测试执行 |
-| **editor** | 1.5M | 48K | 66 | v4-flash | 代码修改（最小改动） |
-| **verify** | 1.4M | 36K | 3 | v4-pro | 条件对抗验证（极少触发） |
-
-> [!TIP]
-> Solo 将 **52% 的 token**（33.2M）放在更便宜的 v4-flash 模型上（explore + editor），而 Build 全程使用 v4-pro。总 token 量相近（63.9M vs 63.2M），但 Solo 的宏观成本更低——分层架构以更低价格交付专家级编排。
-
-> [!NOTE]
-> SWE-bench 的实例是**单 bug 修复任务**——小规模、自包含、短周期。这并非 Solo 多代理架构的主场。在这些任务上，Solo 在解决率和总 token 上**与单体持平**，尽管有编排开销。
->
-> Solo 的真正优势在于**长周期、多文件任务**——上下文管理、专门化探索和迭代验证的复合收益在此显现。这套架构为复杂工程设计，而非孤立的 bug 修复。
->
-> 以上数据仅供参考，实际效果取决于具体任务、模型和运行环境。
-### 子代理
-
-- **solo** - 闭环编排器。通过 bash 运行测试，委派编辑给 @editor，基于原始测试输出判定。除 bash 测试执行外只读。
-- **explore** - 只读研究。快速模型。仅运行一次：搜索代码库，查找目标测试，识别根因。
-- **editor** - 文件读写 + Shell。快速模型。最小化聚焦修改。不自行测试。
-- **verify** - 对抗性验证。专家模型。条件触发——仅用于大改动或高风险变更。
-- **reviewer** - 代码质量审查。专家模型。按需触发。
-- **observer** - 视觉分析。视觉模型。截图、图表、图像。
-- **general** - 兜底。研究 + 执行一体。
-
-### 快速开始
-
-**1. 安装 agent 文件**
+```text
+agent/                  solo.md、recon.md、worker.md、auditor.md
+src/                    插件入口、solo_* 工具、安全护栏、字节快照、状态机、溢出路由
+tests/                  拓扑不变量、插件钩子契约、回归测试套件
+opencode.jsonc.example  OpenCode V2 参考配置
+```
 
 ```bash
-git clone https://github.com/Dqz00116/opencode-solo.git
-cp opencode-solo/agent/*.md ~/.config/opencode/agent/
+bun test
+bun run typecheck
 ```
 
-> [!TIP]
-> Windows PowerShell：`Copy-Item opencode-solo\agent\*.md $env:USERPROFILE\.config\opencode\agent\`
+## 许可证
 
-**2. 配置模型**
-
-Agent 文件**不绑定模型**。在 `opencode.jsonc` 中为每个 agent 映射 provider：
-
-```bash
-cp opencode-solo/opencode.jsonc.example ~/.config/opencode/opencode.jsonc
-```
-
-编辑文件——把占位符替换成你自己的模型。详见 [opencode.jsonc.example](./opencode.jsonc.example)。
-
-**3. 启用后台子代理**（推荐）
-
-```bash
-# macOS / Linux
-export OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true
-```
-
-```powershell
-# Windows PowerShell（持久设置，需重启终端）
-[System.Environment]::SetEnvironmentVariable("OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS", "true", "User")
-```
-
-**4. 启动 opencode，选择 `solo` agent。**
-
-### 工作流程
-
-```mermaid
-flowchart TD
-    Req["用户请求"] --> Init["explore — 查找目标测试 + 根因"]
-    Init -->|"结果"| Loop
-    subgraph Loop ["闭环迭代 — 最多 5 轮"]
-        Edit["editor — 修复失败测试"] --> Test["Solo 通过 bash 运行目标测试"]
-        Test --> Check{"全部通过且无回归？"}
-        Check -->|否| Edit
-    end
-    Check -->|是| Size{"改动大或高风险？"}
-    Size -->|否| Done["向用户汇报"]
-    Size -->|是| Verify["verify — 对抗性测试"]
-    Verify -->|通过| Done
-```
-
-### 文件结构
-
-```
-agent/
-├── solo.md         编排器——闭环，bash 测试感知 + editor 委派
-├── explore.md      初始化器——查找目标测试 + 根因（仅运行一次）
-├── editor.md       执行器——最小改动，不自行测试
-├── verify.md       条件对抗验证——仅用于大/高风险改动
-├── general.md      兜底——研究 + 执行一体
-├── observer.md     视觉——截图、图表、图像分析
-└── reviewer.md     代码审查——质量、架构、约定
-```
-
-所有 `.md` 文件只包含行为定义（提示词、权限、模式）。模型在 `opencode.jsonc` 中单独配置。
-
-### 环境要求
-
-- [opencode](https://opencode.ai)
-- 至少配置一个 LLM provider
+MIT
