@@ -31,11 +31,21 @@
 
 ## Architecture
 
-```text
-solo (primary orchestrator) ──▶ opencode-solo plugin (solo_* tools & hooks)
- ├── recon    (read-only evidence collector)
- ├── worker   (bounded actuator, <=3 files)
- └── auditor  (rationale-blind judge)
+```mermaid
+flowchart LR
+  User(["User Task"]) --> Solo["solo<br/>Primary Orchestrator"]
+
+  Solo -->|"1. Sense"| Recon["recon<br/>Read-Only Scout"]
+  Recon -->|"solo_evidence<br/>Slices + Oracle T1-T5"| Plugin[["opencode-solo<br/>Runtime Plugin"]]
+
+  Solo -->|"2. Act (<=3 files)"| Worker["worker<br/>Stateful Inner Loop"]
+  Plugin -.->|"Preload Slices +<br/>SHA-256 Snapshot"| Worker
+  Worker -->|"Disk Receipt +<br/>solo_check"| Plugin
+
+  Solo -->|"3. Blind Verify"| Auditor["auditor<br/>Zero-Rationale Judge"]
+  Auditor -->|"solo_verdict<br/>PASS / FAIL"| Plugin
+
+  Plugin -->|"Raw Output &<br/>Receipt Gate"| Solo
 ```
 
 ### Agents
@@ -92,7 +102,7 @@ Automatic runtime hooks enforce the invariants transparently:
      "$schema": "https://opencode.ai/config.json",
      "model": "google-ai-plan/gemini-4-carbon#high",
      "default_agent": "solo",
-     "plugins": [{ "package": "./path/to/opencode-solo", "options": {} }],
+     "plugins": [{ "package": "/path/to/opencode-solo", "options": {} }],
      "agents": {
        "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
        "recon":   { "model": "google-ai-plan/gemini-4-neon#high" },
@@ -110,7 +120,7 @@ Route the first eligible `recon`/`worker` call to a healthy local model, spill c
 ```jsonc
 "plugins": [
   {
-    "package": "opencode-solo",
+    "package": "/path/to/opencode-solo",
     "options": {
       "localSpillover": {
         "enabled": true,
@@ -132,14 +142,8 @@ Route the first eligible `recon`/`worker` call to a healthy local model, spill c
 
 ## Development
 
-```text
-agent/                  solo.md, recon.md, worker.md, auditor.md
-src/                    Plugin entry, solo_* tools, safety guards, snapshots, state, spillover router
-tests/                  Topology invariants, plugin hook contracts, regression suite
-opencode.jsonc.example  Reference OpenCode V2 configuration
-```
-
 ```bash
+bun install
 bun test
 bun run typecheck
 ```

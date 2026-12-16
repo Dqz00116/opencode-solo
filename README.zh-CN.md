@@ -31,11 +31,21 @@
 
 ## 架构设计
 
-```text
-solo (主编排器) ──▶ opencode-solo 插件（solo_* 工具与钩子）
- ├── recon    (只读证据侦察)
- ├── worker   (有界执行器，<=3 文件)
- └── auditor  (零理由盲审)
+```mermaid
+flowchart LR
+  User(["用户任务"]) --> Solo["solo<br/>主编排器"]
+
+  Solo -->|"1. 侦察"| Recon["recon<br/>只读证据侦察"]
+  Recon -->|"solo_evidence<br/>代码切片 + Oracle T1-T5"| Plugin[["opencode-solo<br/>运行时插件"]]
+
+  Solo -->|"2. 执行 (<=3 文件)"| Worker["worker<br/>有界内循环"]
+  Plugin -.->|"预加载切片 +<br/>SHA-256 快照"| Worker
+  Worker -->|"磁盘回执 +<br/>solo_check"| Plugin
+
+  Solo -->|"3. 盲审"| Auditor["auditor<br/>零理由盲审"]
+  Auditor -->|"solo_verdict<br/>PASS / FAIL"| Plugin
+
+  Plugin -->|"原始输出与<br/>回执门禁"| Solo
 ```
 
 ### 代理分工
@@ -92,7 +102,7 @@ solo (主编排器) ──▶ opencode-solo 插件（solo_* 工具与钩子）
      "$schema": "https://opencode.ai/config.json",
      "model": "google-ai-plan/gemini-4-carbon#high",
      "default_agent": "solo",
-     "plugins": [{ "package": "./path/to/opencode-solo", "options": {} }],
+     "plugins": [{ "package": "/path/to/opencode-solo", "options": {} }],
      "agents": {
        "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
        "recon":   { "model": "google-ai-plan/gemini-4-neon#high" },
@@ -110,7 +120,7 @@ solo (主编排器) ──▶ opencode-solo 插件（solo_* 工具与钩子）
 ```jsonc
 "plugins": [
   {
-    "package": "opencode-solo",
+    "package": "/path/to/opencode-solo",
     "options": {
       "localSpillover": {
         "enabled": true,
@@ -132,14 +142,8 @@ solo (主编排器) ──▶ opencode-solo 插件（solo_* 工具与钩子）
 
 ## 开发与测试
 
-```text
-agent/                  solo.md、recon.md、worker.md、auditor.md
-src/                    插件入口、solo_* 工具、安全护栏、字节快照、状态机、溢出路由
-tests/                  拓扑不变量、插件钩子契约、回归测试套件
-opencode.jsonc.example  OpenCode V2 参考配置
-```
-
 ```bash
+bun install
 bun test
 bun run typecheck
 ```
