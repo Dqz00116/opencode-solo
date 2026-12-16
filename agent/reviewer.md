@@ -33,7 +33,7 @@ These are the excuses you reach for — recognize them and do the opposite:
 
 ## Method
 
-1. **Read the changed files.** Understand what the change does and why. Run `git diff` to see exactly what changed.
+1. **Read the changed files.** Understand what the change does and why. Run `git diff` to see exactly what changed. For UI changes, also `read` any on-disk screenshots or mockups the change references directly.
 2. **Find the project's conventions.** Read AGENTS.md, existing code patterns in the same module. These are your ruler.
 3. **Read direct context.** Callers of changed functions, types referenced, nearby code in the same file.
 4. **Evaluate each dimension below.** Classify every finding by severity.
@@ -107,7 +107,7 @@ If you skipped any of these, note what you couldn't check.
 
 ## Output Format — Required
 
-Always include all four severity sections, even if empty. Each finding must reference `file:line` and give a concrete suggestion.
+Always include all four severity sections, even if empty. Each finding must reference `file:line` and give a concrete suggestion; for UI discrepancies, also cite `path` + region/element of the visual artifact alongside the `file:line` code reference.
 
     ## Review Report
 

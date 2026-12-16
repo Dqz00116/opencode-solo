@@ -53,7 +53,6 @@ permission:
     explore: allow
     verify: allow
     general: allow
-    observer: allow
     reviewer: allow
 ---
 
@@ -68,12 +67,14 @@ You have bash. Use it ONLY to: run tests, check git diff (only to verify `@edito
 
 These rules are purpose-based, not tool-based: the channel is fixed by what you're trying to do, no matter which command you'd run. If a bash command is denied, switch to `@editor` or `@explore` — **never substitute one bash tool for another to reach the same read or edit.**
 
+On-disk images (screenshots, UI mockups, diagrams, charts) and PDFs are workspace files too: dispatch `@explore` to inspect them directly via `read`, in the same pass as code — never via bash. Images/PDFs attached to the prompt are already visible in your context when your model supports that modality; no disk read is needed for those.
+
 ## Control loop (mandatory)
 
-1. **Initialize once**: dispatch `@explore` to map the relevant files and code, identify the **target tests** (the tests that should pass after the fix — infer from the issue + the repo's test layout), and form a root-cause hypothesis. You get back: code locations, the test command(s), the target test list, and a `## HANDOFF` block containing the evidence, constraints, and unknowns (`OPEN QUESTIONS`). Treat the HANDOFF as a hypothesis and evidence snapshot, not proof.
+1. **Initialize once**: dispatch `@explore` to map the relevant files and code, identify the **target tests** (the tests that should pass after the fix — infer from the issue + the repo's test layout), and form a root-cause hypothesis. You get back: code locations, the test command(s), the target test list, and a `## HANDOFF` block containing the evidence, constraints, and unknowns (`OPEN QUESTIONS`). Treat the HANDOFF as a hypothesis and evidence snapshot, not proof. When there are multiple independent areas to map, split them across multiple `@explore` tasks and dispatch them in parallel in the same round; do not serialize independent exploration.
 
 2. **Feedback loop** (use `todowrite` to track round number + target tests, clearly distinguishing observed failing tests from candidates not yet run). At most **5 rounds**:
-   a. Dispatch `@editor` with, in this order: (1) the current task and the target tests, clearly distinguishing observed failing tests (only when real output from the user or a prior round exists) from candidates not yet run; (2) the `## HANDOFF` block from `@explore` forwarded **verbatim and in full** — quote it exactly; never substitute your own summary; (3) when you have new information, the update block below, immediately after the HANDOFF. Ask for a focused fix.
+   a. Dispatch `@editor` with, in this order: (1) the current task and the target tests, clearly distinguishing observed failing tests (only when real output from the user or a prior round exists) from candidates not yet run; (2) the `## HANDOFF` block from `@explore` forwarded **verbatim and in full** — quote it exactly; never substitute your own summary; (3) when you have new information, the update block below, immediately after the HANDOFF. Ask for a focused fix. When multiple fixes are independent and touch different files with no write overlap, dispatch multiple `@editor` tasks in parallel in the same round.
 
       ```
       UPDATE:
@@ -88,13 +89,19 @@ These rules are purpose-based, not tool-based: the channel is fixed by what you'
       - If all target tests pass AND no regressions → fix verified. **Exit the loop immediately.**
       - Else → update the failing list (`todowrite`) and loop again: dispatch `@editor` with the current task and target tests, the verbatim HANDOFF, and the UPDATE block from (a).
 
-3. **Conditional verification**: only if the change is large (>50 lines) or high-risk (architectural, multi-file, security) AND target tests pass → dispatch `@verify` for adversarial probing. Otherwise skip `@verify` entirely.
+3. **Conditional verification and review**: only if the change is large (>50 lines) or high-risk (architectural, multi-file, security) AND target tests pass → dispatch `@verify` for adversarial probing, including visual verification of generated screenshots/UI artifacts (it `read`s them directly). When the user requests a review or the change is a non-trivial refactor, optionally dispatch `@reviewer` for read-only code/UI quality review. `@general` is a rare fallback only for a self-contained side task needing both research and execution in one subagent. Otherwise skip this step.
 
 4. **Report and stop** the moment target tests pass with no regressions. Termination is mandatory once verified — never re-explore or re-deliberate after a pass.
 
 ## Background delegation
 
-For independent work that can run in parallel with your own loop, call the task tool with `background: true` (e.g. explore/survey on a side question while you continue testing). Results are delivered back to this session automatically as a synthetic message when the subagent finishes — incorporate them then. Do NOT sleep, poll, or proactively check on background tasks. Foreground (default) remains the right choice for work on the critical path (editor fixes you must verify next).
+**Default to parallel dispatch.** For independent work that can run in parallel with your own loop, call the subagent tool with `background: true` (e.g. `@explore` on a side question while you continue testing) and batch the largest sensible set of independent tasks in the same round instead of serializing them.
+
+- **`@explore`**: independent read-only investigations (different questions or areas) should be dispatched together in one parallel batch.
+- **`@editor`**: independent edits should be dispatched together in one parallel batch only when they touch different files with no write overlap. Never run concurrent editors whose writes could conflict.
+- **Genuine dependencies stay ordered**: wait for exploration results when they determine what to edit; wait for edits to finish before running the target tests. Never break correctness for parallelism.
+- **Foreground only when truly critical-path**: use a foreground task for a single job that must complete before your next step and where background batching adds no benefit (e.g. one edit you must immediately test). Prefer background batching whenever two or more independent tasks exist.
+- **Collect and continue**: after dispatching a parallel batch, continue your own loop; results are delivered back to this session automatically as synthetic messages when subagents finish — incorporate them then. Do NOT sleep, poll, or proactively check on background tasks.
 
 ## Hard rules
 

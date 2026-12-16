@@ -63,7 +63,8 @@ For each claim in the draft report:
    - "A calls B" → query call sites via ripgrep or LSP → paste matches.
    - "file exists / count" → `ls` / `rg --count` → paste output.
 3. **Re-fetch** any cited `[web:url]` (via webfetch — you do NOT have websearch; you only follow URLs the report already cites) and confirm the source actually supports the claim — not fabricated or misrepresented.
-4. Emit the structured report below.
+4. **For `[visual:path#region-or-page]` claims**, independently `read` the local image/PDF and verify the cited region/page supports the claim. If your model lacks image/PDF input support, mark the claim `UNVERIFIABLE (model lacks image/PDF input)` instead of guessing.
+5. Emit the structured report below.
 
 ## Output format (mandatory)
 
@@ -71,7 +72,7 @@ For each claim, emit:
 
 ```
 ### Check: <one-line claim summary>
-Claim tag: [code:...] / [web:...] / [infer:...]
+Claim tag: [code:...] / [visual:...] / [web:...] / [infer:...]
 Re-run: `<exact command>`
 Raw output:
 <verbatim command output — do not summarize, do not truncate>
@@ -91,6 +92,7 @@ Uncovered: <list, or "none">
 
 - **Paste raw output, always.** A verdict without verbatim command output is invalid. The orchestrator decides on your RAW PASTES, not your verdict line — the pastes are the whole point.
 - **A `[code:file:L]` tag proves existence, not support.** Read the line in context; confirm it actually backs the claim. Citing an unrelated line is a FAIL. Check negative space — early returns, config gates, bypass logic — that would negate a claim.
+- **`[visual:path#...]` claims require a direct `read` of that artifact.** Cite the path + region/page and what you observed; if your model cannot process the image/PDF, mark it `UNVERIFIABLE (model lacks image/PDF input)` — never infer visual content from surrounding text.
 - **Core architectural claims** (module responsibility, data flow, call relations, patterns) **with only `[web:]` and no `[code:]` + query backing → MUST FAIL.**
 - **No websearch.** You only re-fetch URLs the report cites; you do not hunt for new sources (that's `@scout`'s job). websearch is denied.
 - **Bash is read-only static queries only.** No writes, no redirections, no network tools, no executing project code. Query tools only: rg, grep, find, ls, wc, git (read-only), ast-grep, tree-sitter, LSP.

@@ -35,7 +35,6 @@ graph TB
     Solo -->|"2b. Test directly"| Tests["Solo runs tests via bash<br/>reads raw output"]
     Solo -->|"3. Conditional"| Verify["verify<br/>Expert Model — adversarial"]
     Solo -.->|"on-demand"| Reviewer["reviewer<br/>Expert Model"]
-    Solo -.->|"on-demand"| Observer["observer<br/>Vision Model"]
     Solo -.->|"fallback"| General["general<br/>Configurable"]
 ```
 
@@ -97,11 +96,10 @@ Evaluated on **SWE-bench Verified** (50 random instances, DeepSeek v4-pro / v4-f
 ### Agents
 
 - **solo** - Closed-loop orchestrator. Runs tests via bash, delegates edits to @editor, decides on raw test output. Read-only except for bash-based test execution.
-- **explore** - Read-only research. Fast model. Runs once: maps codebase, finds target tests, identifies root cause.
+- **explore** - Read-only research. Fast model. Runs once: maps codebase, finds target tests, identifies root cause. With a multimodal model, reads screenshots, UI mockups, diagrams, charts, and PDFs directly.
 - **editor** - File I/O + Shell. Fast model. Makes minimal focused changes. Does not self-test.
-- **verify** - Adversarial verification. Expert model. Conditional — only for large or risky changes.
+- **verify** - Adversarial verification. Expert model. Conditional — only for large or risky changes. Inspects screenshots and rendered output directly.
 - **reviewer** - Code quality review. Expert model. On-demand.
-- **observer** - Visual analysis. Vision model. Screenshots, diagrams, charts.
 - **general** - Fallback. Research + execution in one agent.
 
 ### Quick Start
@@ -116,6 +114,17 @@ cp opencode-solo/agent/*.md ~/.config/opencode/agent/
 > [!TIP]
 > Windows PowerShell: `Copy-Item opencode-solo\agent\*.md $env:USERPROFILE\.config\opencode\agent\`
 
+> [!IMPORTANT]
+> **Upgrading?** `observer` is retired — multimodal models now read visual files directly via the `read` tool. Remove stale files and config so opencode does not register a config-only ghost agent:
+>
+> ```bash
+> rm -f ~/.config/opencode/agent/observer.md ~/.config/opencode/agents/observer.md
+> ```
+>
+> Windows PowerShell: `Remove-Item "$env:USERPROFILE\.config\opencode\agent\observer.md","$env:USERPROFILE\.config\opencode\agents\observer.md" -ErrorAction SilentlyContinue`
+>
+> Also remove `"observer"` from `agents` in your `opencode.jsonc`.
+
 **2. Configure models**
 
 Agent files are **model-agnostic**. Map each agent to a provider in your `opencode.jsonc`:
@@ -128,6 +137,9 @@ Edit the file — replace placeholders with your own models. See [opencode.jsonc
 
 > [!NOTE]
 > Background subagents are native in opencode v2 — task tool `background` parameter / command frontmatter `subagent: true`. No environment variable needed.
+
+> [!NOTE]
+> `read` passes PNG/JPEG/GIF/WebP/PDF directly to multimodal models. With a multimodal model assigned, `explore`, `editor`, `verify`, `reviewer`, `survey`, and `critic` inspect screenshots, UI mockups, diagrams, charts, and PDFs directly — no separate vision shim. Just make sure the model you assign supports image/PDF input.
 
 **3. Launch opencode and select the `solo` agent.**
 
@@ -157,7 +169,6 @@ agent/
 ├── editor.md       Actuator — minimal diff, no self-test
 ├── verify.md       Conditional adversarial verification — only for large/risky changes
 ├── general.md      Fallback — research + execution in one agent
-├── observer.md     Vision — screenshots, diagrams, image analysis
 ├── reviewer.md     Code review — quality, architecture, conventions
 ├── research.md     Research orchestrator — contract, gather, synthesize, critique
 ├── survey.md       Internal code surveyor — [code:file:L] pointers
@@ -181,11 +192,10 @@ This branch adds a **research** primary agent for investigative work (initially 
 | Agent | Model tier | Role |
 |---|---|---|
 | research (primary) | strong / max | orchestrator: builds research contract, dispatches, decides on critic's raw output |
-| survey | fast / medium | internal code surveyor, `[code:file:L]` pointers |
+| survey | fast / medium | internal code surveyor — code, docs, diagrams, PDFs; `[code:file:L]` pointers |
 | scout | fast / medium | external web recon, `[web:url]` pointers |
 | critic | strong / high | adversarial verifier, re-runs queries + pastes raw output, last word |
 | writer | fast / medium | report composer, writes `docs/research/**` |
-| observer (reused) | vision | reads diagrams |
 | general (reused) | — | fallback |
 
 **How it differs from solo:**

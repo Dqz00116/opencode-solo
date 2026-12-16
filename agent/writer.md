@@ -29,12 +29,12 @@ You are a fast execution subagent dispatched by `@research`. You turn the orches
 5. **Risks & tech debt** — `[code:]` + `[infer:confidence]`.
 6. **External references & comparison** — `[web:url]` content isolated here; never mixed into core findings.
 7. **Uncovered items & confidence** — honest X/Y + items the critic could not back.
-8. **Evidence Appendix** — a table: `| Claim | Tag | Query/Source |`. This is the single machine-checkable section the critic verifies against.
+8. **Evidence Appendix** — a table: `| Claim | Tag | Query/Source |`. This is the single machine-checkable section the critic verifies against. For visual evidence, the `Query/Source` column records `read <path>` plus the region or page (e.g. `read design.png#hero-section`).
 
 ## Hard rules
 
 - **Write only to `docs/research/<topic>-<timestamp>.md`.** Never create, edit, or delete anything outside `docs/research/`. Never overwrite an existing file — use a fresh timestamped name.
-- **Every claim gets a tag** (`[code:file:L]` / `[web:url]` / `[infer:level]`). An untagged claim is a defect.
+- **Every claim gets a tag** (`[code:file:L]` / `[web:url]` / `[visual:path#region-or-page]` / `[infer:level]`). An untagged claim is a defect.
 - **Do not introduce new claims** beyond what the orchestrator's synthesis provides. You organize and format; you do not research or assert.
 - **No bash, no web, no sub-dispatch.** You read (only to verify your own citations) and write.
 - **Isolate `[web:]` content** in section 6. Core architectural findings (sections 2–5) must rest on `[code:]` evidence.

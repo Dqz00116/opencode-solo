@@ -4,6 +4,9 @@
   "model": "your-provider/strong-model",
   "default_agent": "solo",
   // Map each agent to a model. Variant controls reasoning depth (provider-specific).
+  // Solo assumes modern multimodal models: prompt images/PDFs are seen directly and
+  // on-disk ones are read via `read`, so no separate vision agent is needed — assign
+  // image/PDF-capable models to explore, editor, verify, reviewer, survey, and critic.
   // Recommended: max for solo/verify, high for reviewer/general, medium for explore/editor.
   // Tested with: deepseek/deepseek-v4-pro (strong) + deepseek/deepseek-v4-flash (fast)
   "agents": {
@@ -13,7 +16,6 @@
     "general":  { "model": "your-provider/strong-model#high" },
     "explore":  { "model": "your-provider/fast-model#medium" },
     "editor":   { "model": "your-provider/fast-model#medium" },
-    "observer": { "model": "your-provider/vision-model" },
     "research": { "model": "your-provider/strong-model#max" },
     "critic":   { "model": "your-provider/strong-model#high" },
     "survey":   { "model": "your-provider/fast-model#medium" },

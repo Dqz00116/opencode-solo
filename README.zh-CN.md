@@ -35,7 +35,6 @@ graph TB
     Solo -->|"2b. 直接测试"| Tests["Solo 通过 bash 运行测试<br/>读取原始输出"]
     Solo -->|"3. 条件触发"| Verify["verify<br/>专家模型 — 对抗性"]
     Solo -.->|"按需"| Reviewer["reviewer<br/>专家模型"]
-    Solo -.->|"按需"| Observer["observer<br/>视觉模型"]
     Solo -.->|"兜底"| General["general<br/>可配置"]
 ```
 
@@ -54,7 +53,8 @@ graph TB
 |------|------|------|
 | **专家** | Solo, verify, reviewer | 规划、对抗性分析、质量判断 |
 | **快速** | explore, editor | 文件搜索、代码编辑、测试执行 |
-| **专用** | observer | 视觉 / 多模态 |
+
+现代快速/专家模型原生多模态：`explore` / `verify` / `reviewer` / `survey` / `critic` 通过 `read` 直接读取截图、UI 稿、图表和 PDF，不再需要单独的视觉代理。
 
 <details>
 <summary>学术支撑</summary>
@@ -105,11 +105,10 @@ graph TB
 ### 子代理
 
 - **solo** - 闭环编排器。通过 bash 运行测试，委派编辑给 @editor，基于原始测试输出判定。除 bash 测试执行外只读。
-- **explore** - 只读研究。快速模型。仅运行一次：搜索代码库，查找目标测试，识别根因。
+- **explore** - 只读研究。快速模型。仅运行一次：搜索代码库，查找目标测试，识别根因。多模态模型下直接读取截图、UI 稿、图表和 PDF。
 - **editor** - 文件读写 + Shell。快速模型。最小化聚焦修改。不自行测试。
-- **verify** - 对抗性验证。专家模型。条件触发——仅用于大改动或高风险变更。
+- **verify** - 对抗性验证。专家模型。条件触发——仅用于大改动或高风险变更。直接检查截图与渲染结果。
 - **reviewer** - 代码质量审查。专家模型。按需触发。
-- **observer** - 视觉分析。视觉模型。截图、图表、图像。
 - **general** - 兜底。研究 + 执行一体。
 
 ### 快速开始
@@ -124,6 +123,17 @@ cp opencode-solo/agent/*.md ~/.config/opencode/agent/
 > [!TIP]
 > Windows PowerShell：`Copy-Item opencode-solo\agent\*.md $env:USERPROFILE\.config\opencode\agent\`
 
+> [!IMPORTANT]
+> **升级清理**：`observer` 已退役——多模态模型现在通过 `read` 工具直接读取视觉文件。请删除旧文件与配置，避免 opencode 注册仅存在于配置中的幽灵代理：
+>
+> ```bash
+> rm -f ~/.config/opencode/agent/observer.md ~/.config/opencode/agents/observer.md
+> ```
+>
+> Windows PowerShell：`Remove-Item "$env:USERPROFILE\.config\opencode\agent\observer.md","$env:USERPROFILE\.config\opencode\agents\observer.md" -ErrorAction SilentlyContinue`
+>
+> 同时从 `opencode.jsonc` 的 `agents` 中删除 `"observer"`。
+
 **2. 配置模型**
 
 Agent 文件**不绑定模型**。在 `opencode.jsonc` 中为每个 agent 映射 provider：
@@ -136,6 +146,9 @@ cp opencode-solo/opencode.jsonc.example ~/.config/opencode/opencode.jsonc
 
 > [!NOTE]
 > 后台子代理是 opencode v2 的原生能力——task 工具 `background` 参数 / 命令 frontmatter `subagent: true`，无需环境变量。
+
+> [!NOTE]
+> `read` 会把 PNG/JPEG/GIF/WebP/PDF 直接传给多模态模型。配置多模态模型后，`explore`、`editor`、`verify`、`reviewer`、`survey`、`critic` 直接读取截图、UI 稿、图表和 PDF——无需单独的视觉代理，只需确保所分配的模型支持图像/PDF 输入。
 
 **3. 启动 opencode，选择 `solo` agent。**
 
@@ -165,7 +178,6 @@ agent/
 ├── editor.md       执行器——最小改动，不自行测试
 ├── verify.md       条件对抗验证——仅用于大/高风险改动
 ├── general.md      兜底——研究 + 执行一体
-├── observer.md     视觉——截图、图表、图像分析
 ├── reviewer.md     代码审查——质量、架构、约定
 ├── research.md     研究编排器——契约 → 收集 → 综合 → 批判
 ├── survey.md       内部代码勘察——[code:file:L] 指针
