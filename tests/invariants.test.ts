@@ -286,12 +286,13 @@ describe("Solo v3 topology invariants", () => {
     expect(String(pkgName)).toContain("opencode-solo");
   });
 
-  test("READMEs document v3 preview and v2 rollback path", () => {
+  test("READMEs document v3 preview and releases rollback path", () => {
     const en = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
     const zh = fs.readFileSync(path.join(ROOT, "README.zh-CN.md"), "utf8");
     for (const doc of [en, zh]) {
-      expect(doc).toContain("v3.0-preview");
-      expect(doc).toContain("v2-legacy");
+      expect(doc).toContain("3.0.0-preview");
+      expect(doc).toContain("https://github.com/Dqz00116/opencode-solo/releases");
+      expect(doc).not.toContain("v2-legacy");
       expect(doc).toContain("solo_peek");
       expect(doc).toContain("solo_check");
       expect(doc).toContain("solo_snapshot");
