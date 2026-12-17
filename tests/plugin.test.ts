@@ -177,6 +177,147 @@ describe("Solo 3.0 zero-tool guardrail plugin", () => {
     }
   });
 
+  test("hook 2b: execute.before forces required confirmation (bypass-proof) without double-prompting", async () => {
+    const h = await createHarness();
+    try {
+      // Safe shell and normal source file edit do not call ctx.permission.assert
+      await h.fireHook("tool", "execute.before", {
+        tool: "shell", agent: "solo", sessionID: "ses_1", messageID: "msg_1", id: "call_safe_1",
+        input: { command: "git status" },
+      });
+      await h.fireHook("tool", "execute.before", {
+        tool: "edit", agent: "editor", sessionID: "ses_1", messageID: "msg_1", id: "call_safe_2",
+        input: { filePath: path.join(h.projectDir, "src/app.ts") },
+      });
+      expect(h.permissionAsserts.length).toBe(0);
+
+      // 1. Irreversible shell (git push) forces metadata.required === true, save === undefined, effect = "ask"
+      await h.fireHook("tool", "execute.before", {
+        tool: "shell", agent: "solo", sessionID: "ses_1", messageID: "msg_1", id: "call_push",
+        input: { command: "git push origin main" },
+      });
+      expect(h.permissionAsserts.length).toBe(1);
+      const pushAssert = h.permissionAsserts[0]!;
+      expect(pushAssert.input.action).toBe("shell");
+      expect(pushAssert.input.resources).toEqual(["git push origin main"]);
+      expect(pushAssert.input.metadata?.required).toBe(true);
+      expect(typeof pushAssert.input.metadata?.soloNonce).toBe("string");
+      expect(pushAssert.input.save).toBeUndefined();
+      expect("save" in pushAssert.input).toBe(false);
+      expect(pushAssert.input.source).toEqual({ type: "tool", messageID: "msg_1", id: "call_push" });
+      expect(pushAssert.evaluation.effect).toBe("ask");
+      expect(String(pushAssert.evaluation.message)).toMatch(/git push/i);
+
+      // Subsequent internal ShellTool.prepare permission.evaluate for the same source.id does NOT re-trigger ask
+      const followUpPush = await h.fireHook("permission", "evaluate", {
+        sessionID: "ses_1", agent: "solo", action: "shell", resources: ["git push origin main"],
+        source: { type: "tool", messageID: "msg_1", id: "call_push" }, effect: "allow",
+      });
+      expect(followUpPush.effect).toBe("allow");
+
+      // execute.after clears approval; later evaluate with the same source.id triggers ask again
+      await h.fireHook("tool", "execute.after", {
+        tool: "shell", agent: "solo", sessionID: "ses_1", messageID: "msg_1", id: "call_push",
+        status: "completed", input: { command: "git push origin main" }, result: { content: "ok" },
+      });
+      const afterClearPush = await h.fireHook("permission", "evaluate", {
+        sessionID: "ses_1", agent: "solo", action: "shell", resources: ["git push origin main"],
+        source: { type: "tool", messageID: "msg_1", id: "call_push" }, effect: "allow",
+      });
+      expect(afterClearPush.effect).toBe("ask");
+
+      // 2. bash tool alias + git -C repo commit normalizes action to "shell"
+      await h.fireHook("tool", "execute.before", {
+        tool: "bash", agent: "solo", sessionID: "ses_1", messageID: "msg_2", id: "call_commit",
+        input: { command: 'git -C repo commit -m "ship"' },
+      });
+      expect(h.permissionAsserts.length).toBe(2);
+      const commitAssert = h.permissionAsserts[1]!;
+      expect(commitAssert.input.action).toBe("shell");
+      expect(commitAssert.input.metadata?.required).toBe(true);
+      expect(commitAssert.input.save).toBeUndefined();
+      expect(commitAssert.evaluation.effect).toBe("ask");
+      expect(String(commitAssert.evaluation.message)).toMatch(/git commit/i);
+
+      // 3. Binary asset (.uasset) edit triggers required confirmation and skips double-prompting
+      const assetPath = path.join(h.projectDir, "Content/Hero.uasset");
+      await h.fireHook("tool", "execute.before", {
+        tool: "edit", agent: "editor", sessionID: "ses_1", messageID: "msg_3", id: "call_uasset",
+        input: { filePath: assetPath },
+      });
+      expect(h.permissionAsserts.length).toBe(3);
+      const assetAssert = h.permissionAsserts[2]!;
+      expect(assetAssert.input.action).toBe("edit");
+      expect(assetAssert.input.resources).toEqual([assetPath]);
+      expect(assetAssert.input.metadata?.required).toBe(true);
+      expect(assetAssert.input.save).toBeUndefined();
+      expect(assetAssert.evaluation.effect).toBe("ask");
+
+      const followUpAsset = await h.fireHook("permission", "evaluate", {
+        sessionID: "ses_1", agent: "editor", action: "edit", resources: [assetPath],
+        source: { type: "tool", messageID: "msg_3", id: "call_uasset" }, effect: "allow",
+      });
+      expect(followUpAsset.effect).toBe("allow");
+
+      // Clearing also happens when execute.after has status: "error"
+      await h.fireHook("tool", "execute.after", {
+        tool: "edit", agent: "editor", sessionID: "ses_1", messageID: "msg_3", id: "call_uasset",
+        status: "error", input: { filePath: assetPath }, error: new Error("disk full"),
+      });
+      const afterErrAsset = await h.fireHook("permission", "evaluate", {
+        sessionID: "ses_1", agent: "editor", action: "edit", resources: [assetPath],
+        source: { type: "tool", messageID: "msg_3", id: "call_uasset" }, effect: "allow",
+      });
+      expect(afterErrAsset.effect).toBe("ask");
+
+      // 4. User rejection in ctx.permission.assert rejects execute.before and blocks the tool
+      h.setPermissionAskHandler(() => false);
+      await expect(
+        h.fireHook("tool", "execute.before", {
+          tool: "shell", agent: "solo", sessionID: "ses_1", messageID: "msg_4", id: "call_reject",
+          input: { command: "git reset --hard HEAD~1" },
+        }),
+      ).rejects.toThrow(/git reset --hard/i);
+
+      // Rejected call must NOT be recorded as approved
+      const afterReject = await h.fireHook("permission", "evaluate", {
+        sessionID: "ses_1", agent: "solo", action: "shell", resources: ["git reset --hard HEAD~1"],
+        source: { type: "tool", messageID: "msg_4", id: "call_reject" }, effect: "allow",
+      });
+      expect(afterReject.effect).toBe("ask");
+    } finally {
+      await h.cleanup();
+    }
+
+    // 5. CodeMode remapped outer source.id is captured via soloNonce and cleaned up on execute.after
+    const cm = await createHarness({
+      remapSource: (source) => (source ? { ...source, id: `outer_${source.id}` } : source),
+    });
+    try {
+      await cm.fireHook("tool", "execute.before", {
+        tool: "shell", agent: "solo", sessionID: "ses_cm", messageID: "msg_cm", id: "inner_1",
+        input: { command: "git push" },
+      });
+      const cmFollowUp = await cm.fireHook("permission", "evaluate", {
+        sessionID: "ses_cm", agent: "solo", action: "shell", resources: ["git push"],
+        source: { type: "tool", messageID: "msg_cm", id: "outer_inner_1" }, effect: "allow",
+      });
+      expect(cmFollowUp.effect).toBe("allow");
+
+      await cm.fireHook("tool", "execute.after", {
+        tool: "shell", agent: "solo", sessionID: "ses_cm", messageID: "msg_cm", id: "inner_1",
+        status: "completed", input: { command: "git push" }, result: { content: "ok" },
+      });
+      const cmAfterClear = await cm.fireHook("permission", "evaluate", {
+        sessionID: "ses_cm", agent: "solo", action: "shell", resources: ["git push"],
+        source: { type: "tool", messageID: "msg_cm", id: "outer_inner_1" }, effect: "allow",
+      });
+      expect(cmAfterClear.effect).toBe("ask");
+    } finally {
+      await cm.cleanup();
+    }
+  });
+
   test("hook 3: subagent sessionID self-healing strips unknown/malformed IDs and keeps valid child IDs", async () => {
     const h = await createHarness();
     try {

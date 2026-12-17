@@ -3,10 +3,18 @@ import * as os from "node:os";
 import * as path from "node:path";
 import plugin from "../src/index";
 
+export interface PermissionAssertRecord {
+  input: Record<string, any>;
+  evaluation: Record<string, any>;
+}
+
 export interface HarnessOptions {
   projectDir?: string;
   tempDir?: string;
   pluginOptions?: Record<string, any>;
+  defaultPermissionEffect?: "allow" | "ask" | "deny";
+  onPermissionAsk?: (record: PermissionAssertRecord) => boolean | Promise<boolean>;
+  remapSource?: (source: { type: "tool"; messageID: string; id: string } | undefined) => { type: "tool"; messageID: string; id: string } | undefined;
 }
 
 export interface Harness {
@@ -14,6 +22,8 @@ export interface Harness {
   tempDir: string;
   tools: Map<string, any>;
   toolTransformCalls: number;
+  permissionAsserts: PermissionAssertRecord[];
+  setPermissionAskHandler: (fn: (record: PermissionAssertRecord) => boolean | Promise<boolean>) => void;
   hooks: {
     tool: Map<string, Function[]>;
     session: Map<string, Function[]>;
@@ -31,6 +41,9 @@ export async function createHarness(options?: HarnessOptions): Promise<Harness> 
   const tempDir = options?.tempDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "solo-tmp-"));
   const tools = new Map<string, any>();
   const hooks: Harness["hooks"] = { tool: new Map(), session: new Map(), permission: new Map() };
+  const permissionAsserts: PermissionAssertRecord[] = [];
+  let permissionAskHandler: (record: PermissionAssertRecord) => boolean | Promise<boolean> =
+    options?.onPermissionAsk ?? (() => true);
   let toolTransformCalls = 0;
   let disposeCallCount = 0;
   let registrationCount = 0;
@@ -67,7 +80,33 @@ export async function createHarness(options?: HarnessOptions): Promise<Harness> 
       reload: async () => {},
     },
     session: { hook: async (name: string, cb: Function) => addHook("session", name, cb) },
-    permission: { hook: async (name: string, cb: Function) => addHook("permission", name, cb) },
+    permission: {
+      hook: async (name: string, cb: Function) => addHook("permission", name, cb),
+      assert: async (input: Record<string, any>) => {
+        const source = options?.remapSource ? options.remapSource(input.source) : input.source;
+        const evaluation: Record<string, any> = {
+          sessionID: input.sessionID,
+          agent: input.agent,
+          action: input.action,
+          resources: input.resources,
+          metadata: input.metadata,
+          source,
+          effect: options?.defaultPermissionEffect ?? "allow",
+        };
+        for (const cb of hooks.permission.get("evaluate") ?? []) await cb(evaluation);
+        const record: PermissionAssertRecord = { input, evaluation };
+        permissionAsserts.push(record);
+        if (evaluation.effect === "deny") {
+          throw new Error(evaluation.message ?? "Permission denied");
+        }
+        if (evaluation.effect === "ask") {
+          const approved = await permissionAskHandler(record);
+          if (!approved) {
+            throw new Error(evaluation.message ?? "User rejected permission");
+          }
+        }
+      },
+    },
   };
 
   const setupCleanup = await plugin.setup(ctx);
@@ -79,6 +118,10 @@ export async function createHarness(options?: HarnessOptions): Promise<Harness> 
     tools,
     get toolTransformCalls() {
       return toolTransformCalls;
+    },
+    permissionAsserts,
+    setPermissionAskHandler: (fn) => {
+      permissionAskHandler = fn;
     },
     hooks,
     pluginCleanup,

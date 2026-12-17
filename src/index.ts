@@ -45,8 +45,37 @@ export default Plugin.define({
     const pendingByCall = new Map<string, Map<string, string>>();
     const pendingByChild = new Map<string, Map<string, string>>();
     const ownedReceipts = new Set<string>();
+    const approvedCalls = new Set<string>();
+    const approvedAliases = new Map<string, string>();
+    const pendingNonces = new Map<string, string>();
+    let nonceSeq = 0;
     const regs: Array<{ dispose?: () => Promise<void> | void }> = [];
     const track = (r: any) => { if (r && typeof r.dispose === "function") regs.push(r); };
+
+    const requireConfirmation = async (ev: Record<string, any>, action: string, resources: string[]) => {
+      if (typeof ctx.permission?.assert !== "function") return;
+      const callId = String(ev.id ?? "");
+      const nonce = `${callId}:${Date.now()}:${++nonceSeq}`;
+      pendingNonces.set(nonce, "");
+      try {
+        await ctx.permission.assert({
+          sessionID: ev.sessionID,
+          ...(ev.agent ? { agent: ev.agent } : {}),
+          action,
+          resources,
+          metadata: { required: true, soloNonce: nonce },
+          ...(ev.messageID && callId ? { source: { type: "tool" as const, messageID: String(ev.messageID), id: callId } } : {}),
+        });
+        const observedSourceId = pendingNonces.get(nonce);
+        if (callId) approvedCalls.add(callId);
+        if (observedSourceId) {
+          approvedCalls.add(observedSourceId);
+          if (callId && observedSourceId !== callId) approvedAliases.set(callId, observedSourceId);
+        }
+      } finally {
+        pendingNonces.delete(nonce);
+      }
+    };
 
     track(await ctx.permission.hook("evaluate", async (event) => {
       const ev = event as any;
@@ -67,6 +96,13 @@ export default Plugin.define({
         }
       }
       if (ev.effect === "deny") return;
+      const soloNonce = typeof asObj(ev.metadata).soloNonce === "string" ? String(ev.metadata.soloNonce) : "";
+      const sourceId = typeof ev.source?.id === "string" ? ev.source.id : "";
+      if (soloNonce) {
+        if (pendingNonces.has(soloNonce) && sourceId) pendingNonces.set(soloNonce, sourceId);
+      } else if (sourceId && approvedCalls.has(sourceId)) {
+        return;
+      }
       if (action === "shell" || action === "bash") {
         const hit = resources.map(detectIrreversibleShell).find(Boolean) ?? (resources.length > 1 ? detectIrreversibleShell(resources.join(" ")) : null);
         if (hit) { ev.effect = "ask"; ev.message = `Confirm irreversible shell action: ${hit}`; }
@@ -92,17 +128,31 @@ export default Plugin.define({
       }
       if (MUTATION_TOOLS.has(tool)) {
         if (agent === "explore") throw new Error(`explore is read-only and cannot invoke ${tool}.`);
+        const targets = extractMutationPaths(tool, input, projectDir);
         if (agent === "verify") {
-          const targets = extractMutationPaths(tool, input, projectDir);
           if (!targets.length || targets.some((t) => !isCanonicalWithinDir(t, tempDir))) {
             throw new Error(`verify may only write temporary files under ${tempDir}.`);
           }
         }
+        const binaryHits = [...new Set(targets.filter((t) => isBinaryAssetPath(t) || isBinaryAssetPath(resolveCanonicalPath(t))))];
+        if (binaryHits.length) await requireConfirmation(ev, tool, binaryHits);
+      } else if (tool === "shell" || tool === "bash") {
+        const command = typeof input.command === "string" ? input.command : typeof input.cmd === "string" ? input.cmd : "";
+        if (command && detectIrreversibleShell(command)) await requireConfirmation(ev, "shell", [command]);
       }
     }));
 
     track(await ctx.tool.hook("execute.after", async (event) => {
       const ev = event as any;
+      const callId = String(ev.id ?? "");
+      if (callId) {
+        approvedCalls.delete(callId);
+        const alias = approvedAliases.get(callId);
+        if (alias) {
+          approvedCalls.delete(alias);
+          approvedAliases.delete(callId);
+        }
+      }
       if (ev.status !== "completed" || String(ev.tool ?? "").toLowerCase() !== "subagent") return;
       const input = asObj(ev.input), sessionID = String(ev.sessionID ?? ""), childID = extractChildSessionId(ev.result);
       if (childID) {
@@ -138,6 +188,9 @@ export default Plugin.define({
     return async () => {
       if (disposed) return;
       disposed = true;
+      approvedCalls.clear();
+      approvedAliases.clear();
+      pendingNonces.clear();
       for (const id of ownedReceipts) receipts.delete(id);
       ownedReceipts.clear();
       for (const r of regs.reverse()) try { await r.dispose?.(); } catch { /* ignore */ }
