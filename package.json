@@ -1,7 +1,7 @@
 {
   "name": "opencode-solo",
   "version": "3.0.0-preview.1",
-  "description": "Solo v3 closed-loop orchestration plugin and 4-agent topology for OpenCode V2",
+  "description": "Solo 3.0 closed-loop 4-agent control architecture and optional zero-tool guardrail plugin for OpenCode V2",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

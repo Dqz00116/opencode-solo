@@ -1,36 +1,18 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  // Solo v3.0-preview: 4-agent topology + OpenCode V2 plugin (solo_* tools and mechanical guards)
-  // Set the default agent and primary model
+  // Solo 3.0: 4-agent closed-loop topology for OpenCode V2
   "model": "google-ai-plan/gemini-4-carbon#high",
   "default_agent": "solo",
-  // Plugin package loading. Install/link this repository as an OpenCode V2 plugin package.
-  // For a local checkout, pass its directory in the object form, e.g. { "package": "./opencode-solo" }.
+  // Optional guardrail plugin (agent/*.md works standalone without it).
+  // Use your local checkout path or installed package name.
   "plugins": [
-    {
-      "package": "opencode-solo",
-      "options": {
-        // Optional local-first GPU spillover router for recon/worker requests.
-        // "localSpillover": {
-        //   "enabled": true,
-        //   "healthUrl": "http://127.0.0.1:8006/health",
-        //   "healthTimeoutMs": 150,
-        //   "maxInflight": 1,
-        //   "maxContextMessages": 80,
-        //   "agents": ["recon", "worker"],
-        //   "localModel": { "providerID": "qwen4", "modelID": "qwen4-35b-a3b-uncensored", "variant": "high" },
-        //   "fallbackModel": { "providerID": "google-ai-plan", "modelID": "gemini-4-neon", "variant": "high" },
-        //   "escalationModel": { "providerID": "google-ai-plan", "modelID": "gemini-4-carbon", "variant": "high" }
-        // }
-      }
-    }
+    "/path/to/opencode-solo"
   ],
-  // Map each v3 agent to a model. Variant controls reasoning depth (provider-specific).
-  // Solo assumes modern multimodal models: screenshots/UI mockups/diagrams/PDFs are read directly.
+  // Map each Solo 3.0 agent to a model. Variant controls reasoning depth.
   "agents": {
     "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
-    "recon":   { "model": "google-ai-plan/gemini-4-neon#high" },
-    "worker":  { "model": "google-ai-plan/gemini-4-neon#high" },
-    "auditor": { "model": "google-ai-plan/gemini-4-carbon#high" }
+    "explore": { "model": "google-ai-plan/gemini-4-neon#high" },
+    "editor":  { "model": "google-ai-plan/gemini-4-neon#high" },
+    "verify":  { "model": "google-ai-plan/gemini-4-carbon#high" }
   }
 }

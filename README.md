@@ -7,7 +7,7 @@
     </picture>
   </a>
 </p>
-<p align="center">Closed-loop multi-agent runtime for <a href="https://opencode.ai">opencode</a>.</p>
+<p align="center">Closed-loop multi-agent control architecture for <a href="https://opencode.ai">opencode</a>.</p>
 <p align="center">
   <img alt="Version" src="https://img.shields.io/badge/version-3.0.0--preview-8b5cf6?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" />
@@ -19,126 +19,92 @@
 </p>
 
 > [!NOTE]
-> **Solo 3.0 (`3.0.0-preview`)** is a ground-up architectural refactor currently in preview dogfooding.
-> Looking for legacy prompt-only versions (`v2.x` / `v1.x`)? Download them from [**Releases**](https://github.com/Dqz00116/opencode-solo/releases).
+> **Solo 3.0 (`3.0.0-preview`)** is a distilled closed-loop refactor currently in preview dogfooding.
+> Looking for legacy `v2.x` or `v1.x` releases? Download them from [**Releases**](https://github.com/Dqz00116/opencode-solo/releases).
 
-## Highlights
+## Closed-Loop Control Architecture
 
-- **Verified receipts over self-reports** — Closure is gated by raw command output and byte-level SHA-256 disk receipts, never agent prose.
-- **4 orthogonal agents** — `solo`, `recon`, `worker`, and `auditor` enforce strict role separation and rationale-blind auditing.
-- **5-Tier Oracle Ladder (`T1`–`T5`)** — Uniform verification across test-rich repos, compile-heavy monorepos, runtime probes, and multimodal UI.
-- **Mechanical runtime safeguards** — VCS-agnostic byte rollback (Git/SVN/non-VCS), preloaded code slices, read-only/temp sandboxes, and commit/binary-asset interlocks.
-
-## Architecture
+Solo treats software engineering as a single closed-loop control system built purely on native OpenCode V2 tools — no custom tool sprawl and no arbitrary numeric quotas. Keeping state estimation (`explore`), bounded edits (`editor`), and blind falsification (`verify`) in isolated contexts prevents context rot, lets trivial syntax and type errors converge inside a fast inner loop, and ensures closure is decided solely by raw command outputs and real disk changes rather than agent prose.
 
 ```mermaid
 flowchart LR
-  User(["User Task"]) --> Solo["solo<br/>Primary Orchestrator"]
-
-  Solo -->|"1. Sense"| Recon["recon<br/>Read-Only Scout"]
-  Recon -->|"solo_evidence<br/>Slices + Oracle T1-T5"| Plugin[["opencode-solo<br/>Runtime Plugin"]]
-
-  Solo -->|"2. Act (<=3 files)"| Worker["worker<br/>Stateful Inner Loop"]
-  Plugin -.->|"Preload Slices +<br/>SHA-256 Snapshot"| Worker
-  Worker -->|"Disk Receipt +<br/>solo_check"| Plugin
-
-  Solo -->|"3. Blind Verify"| Auditor["auditor<br/>Zero-Rationale Judge"]
-  Auditor -->|"solo_verdict<br/>PASS / FAIL"| Plugin
-
-  Plugin -->|"Raw Output &<br/>Receipt Gate"| Solo
+  Task(["Task"]) --> Solo["solo<br/>Closed-Loop Controller"]
+  Solo <-->|"Sense: citations & HANDOFF"| Explore["explore<br/>Read-Only Estimator"]
+  Solo <-->|"Act: minimal edits + local checks"| Editor["editor<br/>Inner-Loop Actuator"]
+  Solo <-->|"Blind Verify: diff + contract only"| Verify["verify<br/>Adversarial Falsifier"]
 ```
 
 ### Agents
 
-| Agent | Mode | Role | Mechanical Boundary |
+| Agent | Mode | Role | Boundary |
 |---|---|---|---|
-| `solo` | primary | Closed-loop orchestration, oracle routing, snapshots, rollback & closure | No direct file edits or raw shell; `solo_*` tools & subagents only |
-| `recon` | subagent (28 steps) | LSP-first code, visual, and web investigation; emits `EvidencePacket` slices | Mechanically read-only; write/mutation shell patterns denied |
-| `worker` | subagent (36 steps) | Minimal edits from preloaded slices, static checks & up to 3 scoped micro-fixes | `<=3` files per dispatch; stops on `EVIDENCE_CONFLICT` |
-| `auditor` | subagent (24 steps) | Blind `adversarial`, `semantic_contract`, and `citation_audit` via `solo_verdict` | Zero worker rationale; writes restricted to temp `opencode` dirs |
+| `solo` | primary | Closed-loop controller orchestrating delegation, verification, and closure | Delegates source browsing/edits; `shell` for checks/diffs only; `read` on visuals/PDFs only |
+| `explore` | subagent | Read-only state estimator for code (`lsp`/`grep`/`read`), visuals, PDFs, and web docs | Strictly read-only; adapts between direct cited answers and structured `HANDOFF` |
+| `editor` | subagent | Bounded actuator owning minimal cohesive edits and immediate local sanity checks | Treats handoffs as hypotheses; halts with `EVIDENCE CONFLICT` on contradiction |
+| `verify` | subagent | Blind adversarial falsifier (**Author != Judge**) across runtime, contracts, and citations | Never edits workspace; throwaway probes restricted to `/tmp/opencode` |
 
-### 5-Tier Oracle Ladder
+### Control Principles
 
-| Tier | Oracle | Closure Requirement |
-|---|---|---|
-| `T1_DIFF_TEST` | Unit / integration / golden diff | Target tests pass with raw output and no regressions |
-| `T2_STATIC_CONTRACT` | Build / compile / LSP / type / schema | Static check passes **and** `auditor` `semantic_contract` verdict |
-| `T3_RUNTIME_PROBE` | Scoped runtime / MCP / shell probe | Raw probe output verified across success and failure paths |
-| `T4_VISUAL_DIFF` | Multimodal visual comparison | Reference vs rendered artifact inspected directly + auditor verdict |
-| `T5_HUMAN_DIAGNOSTIC` | Probe-before-mutate question | Minimal read-only probe first, followed by an evidence-backed question |
+- **Inner vs. Blind Outer Loop** — `editor` resolves local syntax, import, type, and focused test errors immediately in its tight inner loop. `solo` gates final closure in the outer loop using raw check output and, when independent judgment is needed, dispatches `verify` behind an information barrier that omits `editor`'s rationale.
+- **Verification Sufficiency** — Closure matches the evidence available:
+  - *Tested code / deterministic queries*: raw passing output with no regressions.
+  - *Untested / compile-only / UI / cross-module / concurrency / security*: compile success is never sufficient; require blind contract or visual falsification by `verify`.
+  - *Unconfirmed runtime faults*: probe or instrument first instead of mutating business logic on a guess.
+  - *Research & audits*: verbatim re-verification of every `path:line` citation and source claim.
+- **Warm `sessionID` Continuation** — `solo` continues the same `editor` `sessionID` while descending a single hypothesis to keep its file cache warm, and pivots to a fresh `sessionID` after reverting if evidence falsifies the hypothesis.
 
-### Plugin Tools & Hooks
+### Optional Guardrail Plugin
 
-| Tool | Purpose |
-|---|---|
-| `solo_peek` | Reads exact `<=80`-line windows (`<=3` calls/turn); blocks `.env` secret reads |
-| `solo_check` | Runs checks with closed stdin, timeout, in-memory `filter_pattern`/`tail_lines`, and circuit-breaker tracking |
-| `solo_snapshot` | VCS-agnostic SHA-256 byte capture, verification, and atomic rollback |
-| `solo_evidence` | Extracts exact `[start..end]` disk slices with SHA-256 hashes into an `EvidencePacket` |
-| `solo_verdict` | Schema-validated blind audit verdict (`PASS` \| `FAIL` \| `PARTIAL`) |
-| `solo_status` | Compact DAG board tracking phase, oracle tier, evidence, snapshots, and verdicts |
+All four agents work standalone using native OpenCode tools. Installing the optional zero-tool `opencode-solo` plugin adds four deterministic runtime hooks:
 
-Automatic runtime hooks enforce the invariants transparently:
-
-- **`ContextSlice` preloading** — Injects exact disk slices from `recon` directly into cold-spawned `worker` prompts and sanitizes invalid subagent `sessionID`s.
-- **`ZERO_FILE_MUTATION` receipt & rollback** — Captures pre-edit SHA-256 snapshots and appends `[RUNTIME_RECEIPT]` flagging phantom edits, `MASS_DELETION_WARNING`, and stalled gradients.
-- **`HIGH_RISK_INTERLOCK` & sandboxes** — Enforces `recon` read-only and `auditor` temp-only sandboxes, rejects un-detached daemons, and gates unapproved VCS commits/pushes and `.uasset`/`.umap` deletions.
+1. **Symlink-safe sandbox** — Mechanically blocks `explore` mutations and restricts `verify` writes strictly to `/tmp/opencode` (resolving real paths and dangling symlinks).
+2. **Irreversible action confirmation** — Triggers OpenCode's native `ask` confirmation prompt on `git commit`, `git push`, `git reset --hard`, `svn commit`/`revert`, and `.uasset`/`.umap` deletions or overwrites.
+3. **`sessionID` self-healing** — Tracks valid child sessions per parent and silently strips unknown or malformed `sessionID`s so subagent calls never fail with `Subagent session not found`.
+4. **Ground-truth disk receipt** — Computes pre/post SHA-256 workspace diffs for `editor` runs (both synchronous calls and async `experimental.idle` background completions) and appends `[disk receipt: ...]`.
 
 ## Quick Start
 
-**Prerequisites:** [OpenCode](https://opencode.ai) `v2.5+` and [Bun](https://bun.sh) `1.3+`.
+**Prerequisites:** [OpenCode](https://opencode.ai) `v2.5+` (and [Bun](https://bun.sh) `1.3+` if enabling the optional plugin).
 
-1. **Clone & install dependencies**
-   ```bash
-   git clone https://github.com/Dqz00116/opencode-solo.git && cd opencode-solo && bun install
-   ```
-2. **Copy the 4 agent definitions**
-   ```bash
-   mkdir -p ~/.config/opencode/agent && cp agent/*.md ~/.config/opencode/agent/
-   ```
-3. **Register the plugin and agents in `~/.config/opencode/opencode.jsonc`**
-   ```jsonc
-   {
-     "$schema": "https://opencode.ai/config.json",
-     "model": "google-ai-plan/gemini-4-carbon#high",
-     "default_agent": "solo",
-     "plugins": [{ "package": "/path/to/opencode-solo", "options": {} }],
-     "agents": {
-       "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
-       "recon":   { "model": "google-ai-plan/gemini-4-neon#high" },
-       "worker":  { "model": "google-ai-plan/gemini-4-neon#high" },
-       "auditor": { "model": "google-ai-plan/gemini-4-carbon#high" }
-     }
-   }
-   ```
+### Option A — Agents-Only (Zero Dependencies)
 
-<details>
-<summary>Optional: Local GPU Spillover & Worker Escalation</summary>
-
-Route the first eligible `recon`/`worker` call to a healthy local model, spill concurrent calls immediately to cloud fallback without queueing, and escalate workers after repeated failures:
-
-```jsonc
-"plugins": [
-  {
-    "package": "/path/to/opencode-solo",
-    "options": {
-      "localSpillover": {
-        "enabled": true,
-        "healthUrl": "http://127.0.0.1:8006/health",
-        "healthTimeoutMs": 150,
-        "maxInflight": 1,
-        "maxContextMessages": 80,
-        "agents": ["recon", "worker"],
-        "localModel": { "providerID": "local", "modelID": "local-model", "variant": "high" },
-        "fallbackModel": { "providerID": "your-provider", "modelID": "fast-model", "variant": "high" },
-        "escalationModel": { "providerID": "your-provider", "modelID": "strong-model", "variant": "high" }
-      }
-    }
-  }
-]
+```bash
+git clone https://github.com/Dqz00116/opencode-solo.git && cd opencode-solo
+mkdir -p ~/.config/opencode/agent && cp agent/*.md ~/.config/opencode/agent/
 ```
 
-</details>
+Configure `~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "solo",
+  "agents": {
+    "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
+    "explore": { "model": "google-ai-plan/gemini-4-neon#high" },
+    "editor":  { "model": "google-ai-plan/gemini-4-neon#high" },
+    "verify":  { "model": "google-ai-plan/gemini-4-carbon#high" }
+  }
+}
+```
+
+### Option B — With Optional Guardrail Plugin
+
+Install dependencies in your checkout (`bun install`) and add the plugin path to `~/.config/opencode/opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "solo",
+  "plugins": ["/path/to/opencode-solo"],
+  "agents": {
+    "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
+    "explore": { "model": "google-ai-plan/gemini-4-neon#high" },
+    "editor":  { "model": "google-ai-plan/gemini-4-neon#high" },
+    "verify":  { "model": "google-ai-plan/gemini-4-carbon#high" }
+  }
+}
+```
 
 ## Development
 

@@ -7,7 +7,7 @@
     </picture>
   </a>
 </p>
-<p align="center">面向 <a href="https://opencode.ai">opencode</a> 的闭环多代理运行时。</p>
+<p align="center">面向 <a href="https://opencode.ai">opencode</a> 的闭环多代理控制架构。</p>
 <p align="center">
   <img alt="Version" src="https://img.shields.io/badge/version-3.0.0--preview-8b5cf6?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" />
@@ -19,126 +19,92 @@
 </p>
 
 > [!NOTE]
-> **Solo 3.0（`3.0.0-preview`）** 是一次自底向上的架构重构，目前处于预览试用阶段。
-> 如需历史纯提示词版本（`v2.x` / `v1.x`），请前往 [**Releases**](https://github.com/Dqz00116/opencode-solo/releases) 下载。
+> **Solo 3.0（`3.0.0-preview`）** 是一次精简统一的闭环架构重构，目前处于预览试用阶段。
+> 如需历史 `v2.x` 或 `v1.x` 版本，请前往 [**Releases**](https://github.com/Dqz00116/opencode-solo/releases) 下载。
 
-## 核心特性
+## 闭环控制架构
 
-- **原始执行与 SHA-256 磁盘回执优先** — 闭环只认原始命令输出与字节级磁盘回执，绝不轻信代理自述。
-- **4 个正交代理** — `solo`、`recon`、`worker`、`auditor` 严格分离职责，并采用无理由盲审机制。
-- **5 层 Oracle 阶梯（`T1`–`T5`）** — 统一覆盖高测试覆盖仓库、重编译大型工程、运行时探针与多模态 UI 校验。
-- **机械化运行时护栏** — 支持 Git/SVN/非 VCS 的字节级原子回滚、预加载代码切片、只读/临时沙箱，以及提交与二进制资产互锁。
-
-## 架构设计
+Solo 将软件工程建模为一套完全基于 OpenCode V2 原生工具的闭环控制系统——没有自定义工具膨胀，也没有武断的数值配额。通过将状态估计（`explore`）、有界修改（`editor`）与盲审证伪（`verify`）隔离在各自独立的上下文中，系统既能避免主上下文腐化，又能在快速内循环中即时收敛语法、导入与类型错误，并确保最终关闭仅以原始命令输出与真实磁盘变更为准，绝不轻信代理自述。
 
 ```mermaid
 flowchart LR
-  User(["用户任务"]) --> Solo["solo<br/>主编排器"]
-
-  Solo -->|"1. 侦察"| Recon["recon<br/>只读证据侦察"]
-  Recon -->|"solo_evidence<br/>代码切片 + Oracle T1-T5"| Plugin[["opencode-solo<br/>运行时插件"]]
-
-  Solo -->|"2. 执行 (<=3 文件)"| Worker["worker<br/>有界内循环"]
-  Plugin -.->|"预加载切片 +<br/>SHA-256 快照"| Worker
-  Worker -->|"磁盘回执 +<br/>solo_check"| Plugin
-
-  Solo -->|"3. 盲审"| Auditor["auditor<br/>零理由盲审"]
-  Auditor -->|"solo_verdict<br/>PASS / FAIL"| Plugin
-
-  Plugin -->|"原始输出与<br/>回执门禁"| Solo
+  Task(["任务"]) --> Solo["solo<br/>闭环控制器"]
+  Solo <-->|"感知：证据引用与 HANDOFF"| Explore["explore<br/>只读状态估计"]
+  Solo <-->|"执行：最小修改与局部校验"| Editor["editor<br/>内循环执行器"]
+  Solo <-->|"盲审：仅传差异与契约"| Verify["verify<br/>对抗式证伪"]
 ```
 
 ### 代理分工
 
-| 代理 | 模式 | 职责 | 机械边界 |
+| 代理 | 模式 | 职责 | 边界 |
 |---|---|---|---|
-| `solo` | primary | 闭环编排、Oracle 路由、快照回执、回滚与关闭决策 | 禁止直接编辑文件或裸 shell；仅调用 `solo_*` 工具与子代理 |
-| `recon` | subagent (28 步) | LSP 优先的代码、视觉与网页侦察；产出 `EvidencePacket` 切片 | 机械只读；阻断任何写入或变异型 shell 模式 |
-| `worker` | subagent (36 步) | 基于预加载切片做最小编辑、静态检查与最多 3 次局部微修复 | 单次派发 `<=3` 文件；遇 `EVIDENCE_CONFLICT` 立即停止 |
-| `auditor` | subagent (24 步) | 执行 `adversarial`、`semantic_contract`、`citation_audit` 并提交 `solo_verdict` | 剥离 worker 理由；写入仅限临时 `opencode` 目录 |
+| `solo` | primary | 闭环控制器，负责任务委派、校验收敛与最终关闭决策 | 源码阅读与编辑全权委派；`shell` 仅用于校验与差异检查；`read` 仅限图像与 PDF |
+| `explore` | subagent | 只读状态估计器，覆盖代码（`lsp`/`grep`/`read`）、视觉、PDF 与网页文档 | 严格只读；按意图输出精简带引用回答或结构化 `HANDOFF` |
+| `editor` | subagent | 有界代码执行器，负责最小内聚改动与即时局部自检 | 将交接视为可证伪假设；遇磁盘矛盾立即发出 `EVIDENCE CONFLICT` |
+| `verify` | subagent | 盲审对抗证伪器（**作者 ≠ 裁判**），覆盖运行时、契约与引用核查 | 禁止修改工作区；临时探针脚本仅限写入 `/tmp/opencode` |
 
-### 5 层 Oracle 阶梯
+### 控制原则
 
-| 层级 | Oracle | 关闭条件 |
-|---|---|---|
-| `T1_DIFF_TEST` | 单元测试 / 集成测试 / 黄金差异 | 目标测试原始输出通过且无回归 |
-| `T2_STATIC_CONTRACT` | 编译 / 构建 / LSP / 类型 / Schema | 静态检查通过 **且** `auditor` 通过 `semantic_contract` 裁决 |
-| `T3_RUNTIME_PROBE` | 局部运行时 / MCP / Shell 探针 | 原始探针输出覆盖正常路径与失败路径 |
-| `T4_VISUAL_DIFF` | 多模态视觉对比 | 直接读取参考图与渲染产物，并由 `auditor` 裁决 |
-| `T5_HUMAN_DIAGNOSTIC` | 先探针后提问 | 先执行最小只读探针，再提出有证据支撑的具体问题 |
+- **快速内循环 vs. 盲审外循环** — `editor` 在紧凑内循环中就地解决语法、导入、类型与定向测试错误；`solo` 在外循环依据原始命令输出把关，并在需要独立裁决时通过信息隔离屏障派发 `verify`（仅提供目标契约、原始差异与校验命令，剥离 `editor` 的自我辩护）。
+- **验证充分性** — 根据任务性质匹配关闭门槛：
+  - *已有自动化测试或确定性查询*：要求原始命令输出全部通过且无回归。
+  - *缺乏行为测试（纯编译、UI/视觉、跨模块契约、并发或安全路径）*：编译通过绝不等于正确，必须由 `verify` 进行盲审契约或视觉证伪。
+  - *未确认的运行时故障*：先做只读探针或最小诊断埋点，绝不凭猜测直接修改业务逻辑。
+  - *调研与代码审计*：逐条核对磁盘上的 `path:line` 引用与原始来源。
+- **温会话 `sessionID` 续接** — 在同一假设下迭代时，`solo` 续接同一个 `editor` 的 `sessionID` 以复用其文件缓存；一旦证据证伪原假设，则先回退失败改动，再从干净状态开启新 `sessionID`。
 
-### 插件工具与钩子
+### 可选护栏插件
 
-| 工具 | 用途 |
-|---|---|
-| `solo_peek` | 精确读取 `<=80` 行窗口（每轮最多 3 次），自动阻断 `.env` 密钥读取 |
-| `solo_check` | 关闭 stdin 并带超时执行校验，内存内支持 `filter_pattern`/`tail_lines` 过滤与熔断追踪 |
-| `solo_snapshot` | 与 VCS 无关的字节级 SHA-256 快照捕获、校验与原子回滚 |
-| `solo_evidence` | 从磁盘精确抽取 `[start..end]` 代码切片与 SHA-256 哈希，组装 `EvidencePacket` |
-| `solo_verdict` | 经 Schema 校验的盲审裁决（`PASS` \| `FAIL` \| `PARTIAL`） |
-| `solo_status` | 紧凑 DAG 进度看板，记录阶段、Oracle 层级、证据、快照与裁决状态 |
+四个代理完全基于 OpenCode 原生工具，不装插件即可独立运行。启用可选的零工具 `opencode-solo` 插件可额外获得四项确定性运行时钩子：
 
-运行时钩子自动强制执行核心不变量：
-
-- **`ContextSlice` 预加载** — 自动将 `recon` 产出的精确磁盘切片注入冷启动的 `worker` 提示词，并清洗无效子代理 `sessionID`。
-- **`ZERO_FILE_MUTATION` 回执与回滚** — 编辑前自动捕获 SHA-256 快照，执行后追加 `[RUNTIME_RECEIPT]` 标记幽灵编辑、`MASS_DELETION_WARNING` 与停滞熔断。
-- **`HIGH_RISK_INTERLOCK` 与沙箱** — 强制执行 `recon` 只读与 `auditor` 临时目录沙箱，拦截未分离 stdio 的后台进程，并对未经授权的 VCS 提交/推送及 `.uasset`/`.umap` 删除触发确认拦截。
+1. **符号链接安全沙箱** — 机械拦截 `explore` 的任何写操作，并将 `verify` 的写入严格限制在 `/tmp/opencode` 内（解析真实路径与悬空符号链接）。
+2. **不可逆操作确认** — 对 `git commit`、`git push`、`git reset --hard`、`svn commit`/`revert` 以及 `.uasset`/`.umap` 的删除或覆写自动触发 OpenCode 原生 `ask` 确认弹窗。
+3. **`sessionID` 自愈** — 按父会话追踪合法子会话 ID，静默清除未知或畸形的 `sessionID`，避免出现 `Subagent session not found` 报错。
+4. **磁盘真值回执** — 在 `editor` 执行前后计算工作区文件 SHA-256 差异（同时覆盖同步返回与后台异步 `experimental.idle` 完成），并追加 `[disk receipt: ...]`。
 
 ## 快速开始
 
-**前置条件：** [OpenCode](https://opencode.ai) `v2.5+` 与 [Bun](https://bun.sh) `1.3+`。
+**前置条件：** [OpenCode](https://opencode.ai) `v2.5+`（若启用可选插件，还需 [Bun](https://bun.sh) `1.3+`）。
 
-1. **克隆仓库并安装依赖**
-   ```bash
-   git clone https://github.com/Dqz00116/opencode-solo.git && cd opencode-solo && bun install
-   ```
-2. **复制 4 个代理定义文件**
-   ```bash
-   mkdir -p ~/.config/opencode/agent && cp agent/*.md ~/.config/opencode/agent/
-   ```
-3. **在 `~/.config/opencode/opencode.jsonc` 中注册插件与代理**
-   ```jsonc
-   {
-     "$schema": "https://opencode.ai/config.json",
-     "model": "google-ai-plan/gemini-4-carbon#high",
-     "default_agent": "solo",
-     "plugins": [{ "package": "/path/to/opencode-solo", "options": {} }],
-     "agents": {
-       "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
-       "recon":   { "model": "google-ai-plan/gemini-4-neon#high" },
-       "worker":  { "model": "google-ai-plan/gemini-4-neon#high" },
-       "auditor": { "model": "google-ai-plan/gemini-4-carbon#high" }
-     }
-   }
-   ```
+### 方式一：仅使用代理（零依赖）
 
-<details>
-<summary>可选：本地 GPU 溢出路由与 Worker 模型升级</summary>
-
-将首个符合条件的 `recon`/`worker` 请求路由至健康的本地模型，并发请求立即溢出至云端回退（不排队），并在连续失败后自动升级 `worker` 模型：
-
-```jsonc
-"plugins": [
-  {
-    "package": "/path/to/opencode-solo",
-    "options": {
-      "localSpillover": {
-        "enabled": true,
-        "healthUrl": "http://127.0.0.1:8006/health",
-        "healthTimeoutMs": 150,
-        "maxInflight": 1,
-        "maxContextMessages": 80,
-        "agents": ["recon", "worker"],
-        "localModel": { "providerID": "local", "modelID": "local-model", "variant": "high" },
-        "fallbackModel": { "providerID": "your-provider", "modelID": "fast-model", "variant": "high" },
-        "escalationModel": { "providerID": "your-provider", "modelID": "strong-model", "variant": "high" }
-      }
-    }
-  }
-]
+```bash
+git clone https://github.com/Dqz00116/opencode-solo.git && cd opencode-solo
+mkdir -p ~/.config/opencode/agent && cp agent/*.md ~/.config/opencode/agent/
 ```
 
-</details>
+配置 `~/.config/opencode/opencode.jsonc`：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "solo",
+  "agents": {
+    "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
+    "explore": { "model": "google-ai-plan/gemini-4-neon#high" },
+    "editor":  { "model": "google-ai-plan/gemini-4-neon#high" },
+    "verify":  { "model": "google-ai-plan/gemini-4-carbon#high" }
+  }
+}
+```
+
+### 方式二：搭配可选护栏插件
+
+在仓库目录运行 `bun install`，并在 `~/.config/opencode/opencode.jsonc` 中添加插件路径：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "solo",
+  "plugins": ["/path/to/opencode-solo"],
+  "agents": {
+    "solo":    { "model": "google-ai-plan/gemini-4-carbon#high" },
+    "explore": { "model": "google-ai-plan/gemini-4-neon#high" },
+    "editor":  { "model": "google-ai-plan/gemini-4-neon#high" },
+    "verify":  { "model": "google-ai-plan/gemini-4-carbon#high" }
+  }
+}
+```
 
 ## 开发与测试
 
